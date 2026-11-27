@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lirio araña roja</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #07040a; }
+  body { background: radial-gradient(ellipse at 50% 40%, #1c0a14 0%, #07040a 70%); }
+  canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+  #hint { position: fixed; bottom: 10%; left: 0; right: 0; text-align: center;
+          font: bold clamp(22px, 6vw, 38px)/1.2 Georgia, serif; letter-spacing: .12em; color: #ffe3e6;
+          text-shadow: 0 0 8px #ff4d5a, 0 0 22px #e5383b, 0 0 40px #c1121f;
+          opacity: 1; pointer-events: none; transition: opacity 1s; }
+  .msg { position: fixed; top: 58%; width: 36%; text-align: center; color: #ffe3e6;
+         font: clamp(15px, 4.3vw, 26px)/1.35 Georgia, serif; text-shadow: 0 0 10px #c1121f, 0 0 22px #9d0208;
+         opacity: 0; pointer-events: none; transition: opacity .8s; }
+  .msg.show { opacity: 1; transition: opacity 2s 2.2s; }
+  #msgL { left: 3%; }
+  #msgR { right: 3%; }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">Коснитесь экрана</div>
+<div class="msg" id="msgL">Пожалуйста, не грусти, моя дорогая Лиза...</div>
+<div class="msg" id="msgR">Просто помни, что в тебе всегда есть сила и ценность. Мы все верим в тебя. Ты сильнее, чем думаешь. Пожалуйста, не сдавайся и не падай духом</div>
+<script>
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), hint = document.getElementById('hint');
+let W, H, DPR, parts = [], ambient = [], formed = false;
+let cx = 0, cy = 0, L = 200;                       // centro y tamaño de la flor
+let phi = 0, vel = 0, dragging = false, formT = 0, lastT = 0;   // giro sobre el eje
+const TAU = Math.PI * 2, TILT = .45, AUTO = .5;    // AUTO = rad/s del giro automático
+const REDS = ['#c1121f', '#d62828', '#e5383b', '#9d0208'];
+const rnd = (a, b) => a + Math.random() * (b - a);
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const ease = p => p < .5 ? 4 * p * p * p : 1 - Math.pow(-2 * p + 2, 3) / 2;
+const bez = (a, b, c, t) => { const u = 1 - t; return [u*u*a[0] + 2*u*t*b[0] + t*t*c[0], u*u*a[1] + 2*u*t*b[1] + t*t*c[1]]; };
+const bezD = (a, b, c, t) => [2*(1-t)*(b[0]-a[0]) + 2*t*(c[0]-b[0]), 2*(1-t)*(b[1]-a[1]) + 2*t*(c[1]-b[1])];
+
+const bez3 = (a, b, c, d, t) => { const u = 1 - t; return [u*u*u*a[0] + 3*u*u*t*b[0] + 3*u*t*t*c[0] + t*t*t*d[0], u*u*u*a[1] + 3*u*u*t*b[1] + 3*u*t*t*c[1] + t*t*t*d[1]]; };
+const bez3D = (a, b, c, d, t) => { const u = 1 - t; return [3*u*u*(b[0]-a[0]) + 6*u*t*(c[0]-b[0]) + 3*t*t*(d[0]-c[0]), 3*u*u*(b[1]-a[1]) + 6*u*t*(c[1]-b[1]) + 3*t*t*(d[1]-c[1])]; };
+const PET = ['#ff3b30', '#e5383b', '#d62828', '#c1121f', '#9d0208', '#ff6b5e'];
+const GREENS = ['#2d6a4f', '#3a7d44', '#52b788'];
+
+// Puntos de la flor en 3D: X, Z horizontales, Y vertical (negativo = arriba), eje en X=Z=0
+// add(X, Y, Z, tangente dX, dY, dZ, color, tamaño, aspecto, opacidad)
+function buildTargets() {
+  cx = W / 2; cy = H * .42; L = Math.min(W, H) * .27;
+  const T = [], O = [0, 0];
+  const add = (X, Y, Z, dX, dY, dZ, tcol, tsz, tar, ta) => T.push({ X, Y, Z, dX, dY, dZ, tcol, tsz, tar, ta });
+  // tallo recto y firme sobre el eje
+  const sh = H * .94 - cy;
+  for (let i = 0; i < 150; i++) {
+    const a = rnd(0, TAU), r = Math.sqrt(Math.random()) * L * .028;
+    add(Math.cos(a) * r, Math.random() * sh, Math.sin(a) * r, 0, 1, 0, GREENS[(Math.random() * 3) | 0], .9, .45, .8);
+  }
+  // 6 tépalos anchos, rizados y enroscados hacia atrás (el cúmulo denso del centro)
+  for (let k = 0; k < 6; k++) {
+    const th = k * TAU / 6 + rnd(-.15, .15), c = Math.cos(th), s = Math.sin(th);
+    const R = L * rnd(.62, .8), ph = rnd(0, TAU);
+    const P0 = [L * .04, -L * .05], P1 = [R * rnd(.4, .6), -R * rnd(.7, 1)];
+    const P2 = [R * rnd(.95, 1.15), -R * rnd(.2, .45)], P3 = [R * rnd(.55, .8), R * rnd(0, .2)];
+    for (let i = 0; i < 190; i++) {
+      const t = Math.random(), p = bez3(P0, P1, P2, P3, t), d = bez3D(P0, P1, P2, P3, t);
+      const dl = Math.hypot(d[0], d[1]) || 1, nx = -d[1] / dl, ny = d[0] / dl;
+      const w = Math.sin(Math.PI * Math.pow(t, .75)) * L * .1 * rnd(-1, 1) + Math.sin(t * 14 + ph) * L * .02;
+      const rn = Math.sin(t * 22 + ph * 1.3) * L * .018;           // arruga del borde
+      const rho = p[0] + nx * rn, yy = p[1] + ny * rn;
+      add(rho * c - s * w, yy, rho * s + c * w, d[0] * c, d[1], d[0] * s, PET[(Math.random() * PET.length) | 0], 1.5, .55, .62);
+    }
+  }
+  // 14 estambres finos y largos, abiertos en abanico y con la punta curvada hacia arriba
+  const N = 14;
+  for (let k = 0; k < N; k++) {
+    const th = k * TAU / N + rnd(-.2, .2), c = Math.cos(th), s = Math.sin(th);
+    const E = L * rnd(1.15, 1.65), P1 = [E * .55, -E * rnd(0, .25)], P2 = [E, -E * rnd(.3, .8)];
+    for (let i = 0; i < 64; i++) {
+      const tip = i >= 58, t = tip ? 1 : i / 58 + rnd(0, .01);
+      const p = bez(O, P1, P2, t), d = bezD(O, P1, P2, t), r = tip ? L * .02 : 0;     // antera
+      add(p[0] * c + rnd(-1, 1) * r, p[1] + rnd(-1, 1) * r, p[0] * s + rnd(-1, 1) * r, d[0] * c, d[1], d[0] * s,
+          tip ? '#ff7a6e' : '#ef233c', tip ? .9 : 1.2, tip ? .6 : .26, tip ? .9 : .8);
+    }
+  }
+  return T;
+}
+
+// Rota el punto sobre el eje vertical (ángulo phi) y lo proyecta a pantalla
+function project(p, cosA, sinA) {
+  const x = p.X * cosA + p.Z * sinA, z = -p.X * sinA + p.Z * cosA;
+  const f = 1 + z * .15 / L;
+  p.tx = cx + x * f; p.ty = cy + p.Y * f + z * TILT; p.df = f; p.depth = z / L;
+  const dx = p.dX * cosA + p.dZ * sinA, dz = -p.dX * sinA + p.dZ * cosA;
+  p.tang = Math.atan2(p.dY + dz * TILT, dx);
+}
+
+function newPetal(top) {
+  return { x: rnd(0, W), y: top ? rnd(-H * .2, -10) : rnd(-H, H), vy: rnd(.4, 1.1), amp: rnd(15, 45), f: rnd(.0006, .0016),
+           ph: rnd(0, TAU), rot: rnd(0, TAU), vr: rnd(-.03, .03), sz: rnd(5, 9), col: REDS[(Math.random() * 4) | 0] };
+}
+
+function init() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR; ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  const T = buildTargets(), base = Math.max(4, Math.min(W, H) / 120);
+  parts = T.map(t => Object.assign(newPetal(false), t, { y: rnd(-H * .9, -10), tsz: t.tsz * base * .5, bsz: base }));
+  ambient = Array.from({ length: 60 }, () => Object.assign(newPetal(false), { y: rnd(-H * .6, -10) }));
+  formed = false;
+  hint.style.opacity = 1;
+  document.querySelectorAll('.msg').forEach(m => m.classList.remove('show'));
+}
+
+function trigger() {
+  const now = performance.now();
+  hint.style.opacity = formed ? 1 : 0;
+  document.querySelectorAll('.msg').forEach(m => m.classList.toggle('show', !formed));
+  if (!formed) {
+    formed = true; formT = now; vel = 0;
+    parts.forEach(p => { p.sx = p.x; p.sy = p.y; p.sr = p.rot; p.t0 = now + rnd(0, 1800); p.dur = rnd(1800, 2800); p.sw = rnd(-1, 1) * 120; });
+    ambient.forEach(a => { a.x = rnd(0, W); a.y = rnd(-H * .5, -10); });
+  } else {
+    formed = false;
+    parts.forEach(p => { p.x = p.tx + rnd(-30, 30); p.y = p.ty - rnd(0, 60); p.vy = rnd(.4, 1.1); p.rot = rnd(0, TAU); });
+  }
+}
+
+function petal(x, y, r, s, col, a, ar = .45) {
+  const c = Math.cos(r) * DPR, sn = Math.sin(r) * DPR;
+  ctx.setTransform(c, sn, -sn, c, x * DPR, y * DPR);
+  ctx.globalAlpha = a; ctx.fillStyle = col;
+  ctx.beginPath(); ctx.ellipse(0, 0, s, s * ar, 0, 0, TAU); ctx.fill();
+}
+
+function frame(now) {
+  const dt = Math.min(.05, (now - (lastT || now)) / 1000); lastT = now;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+  ctx.globalCompositeOperation = 'lighter';
+  if (formed) {
+    const rw = clamp((now - formT - 2000) / 2000, 0, 1);          // el giro arranca suave
+    if (!dragging) vel += (AUTO * rw - vel) * Math.min(1, dt * 1.5);
+    phi += vel * dt;
+  }
+  const cosA = Math.cos(phi), sinA = Math.sin(phi);
+  for (const p of parts) {
+    if (!formed) {
+      p.y += p.vy; p.rot += p.vr; p.x += Math.sin(now * p.f + p.ph) * .5;
+      if (p.y > H + 20) { p.y = -rnd(20, 140); p.x = rnd(0, W); }
+      petal(p.x, p.y, p.rot, p.sz, p.col, .8);
+    } else {
+      project(p, cosA, sinA);
+      let q = (now - p.t0) / p.dur;
+      if (q < 0) { p.sy += p.vy; p.sx += Math.sin(now * p.f + p.ph) * .5; p.y = p.sy; p.x = p.sx; p.rot += p.vr; petal(p.x, p.y, p.rot, p.sz, p.col, .8); continue; }
+      q = Math.min(q, 1); const e = ease(q), sw = Math.sin(Math.PI * q) * p.sw;
+      p.x = p.sx + (p.tx - p.sx) * e + sw;
+      p.y = p.sy + (p.ty - p.sy) * e;
+      if (q >= 1) { p.x = p.tx + Math.sin(now / 900 + p.ph) * 1.2; p.y = p.ty + Math.cos(now / 1100 + p.ph) * 1.2; }
+      const diff = ((p.tang - p.sr + Math.PI * 3) % TAU) - Math.PI;
+      const k = .65 + .35 * clamp(p.depth * .5 + .5, 0, 1);        // atrás más tenue, adelante más brillante
+      petal(p.x, p.y, p.sr + diff * e, (p.sz + (p.tsz - p.sz) * e) * (1 + (p.df - 1) * e),
+            e > .6 ? p.tcol : p.col, (.8 + (p.ta - .8) * e) * (1 + (k - 1) * e), .45 + (p.tar - .45) * e);
+    }
+  }
+  if (formed) for (const a of ambient) {
+    a.y += a.vy; a.rot += a.vr; a.x += Math.sin(now * a.f + a.ph) * .5;
+    if (a.y > H + 20) { a.y = -rnd(20, 140); a.x = rnd(0, W); }
+    petal(a.x, a.y, a.rot, a.sz * .8, a.col, .45);
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.globalAlpha = 1;
+  requestAnimationFrame(frame);
+}
+
+// Toque = formar / deshacer. Arrastrar de lado = girar la flor.
+let down = false, moved = false, sx0 = 0, sy0 = 0, lastX = 0, lastMoveT = 0;
+cv.addEventListener('pointerdown', e => {
+  down = true; moved = false; dragging = false;
+  sx0 = lastX = e.clientX; sy0 = e.clientY; lastMoveT = performance.now();
+  cv.setPointerCapture(e.pointerId);
+});
+cv.addEventListener('pointermove', e => {
+  if (!down) return;
+  if (!moved && Math.hypot(e.clientX - sx0, e.clientY - sy0) > 10) moved = true;
+  if (moved && formed) {
+    dragging = true;
+    const n = performance.now(), dx = e.clientX - lastX;
+    phi += dx * .008;
+    vel = clamp(vel * .5 + (dx * .008 / Math.max(.008, (n - lastMoveT) / 1000)) * .5, -8, 8);
+    lastMoveT = n;
+  }
+  lastX = e.clientX;
+});
+const endPtr = e => { down = false; dragging = false; };
+cv.addEventListener('pointerup', e => { const was = moved; endPtr(); if (!was || !formed) trigger(); });
+cv.addEventListener('pointercancel', endPtr);
+
+addEventListener('resize', init);
+init(); requestAnimationFrame(frame);
+</script>
+</body>
+</html>
